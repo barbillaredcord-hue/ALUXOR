@@ -1,0 +1,24 @@
+name: Disponibilidad de BRTuNegocio
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/disponibilidad.yml
+      - scripts/disponibilidad.py
+
+permissions:
+  contents: read
+
+jobs:
+  comprobar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comprobar sitio, autenticación y respuesta de PostgreSQL
+        run: python3 scripts/disponibilidad.py
