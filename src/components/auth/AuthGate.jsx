@@ -1,6 +1,6 @@
 import AuthScreen from "./AuthScreen";
 
-export default function AuthGate({ session, loading, children }) {
+export default function AuthGate({ session, loading, recovering, finishRecovery, children }) {
   if (loading) {
     return (
       <section className="auth-screen auth-screen-loading" aria-busy="true">
@@ -16,6 +16,10 @@ export default function AuthGate({ session, loading, children }) {
         </div>
       </section>
     );
+  }
+
+  if (recovering && session) {
+    return <AuthScreen key={session.user.id} finishRecovery={finishRecovery} />;
   }
 
   if (!session) {

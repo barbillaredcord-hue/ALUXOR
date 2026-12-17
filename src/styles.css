@@ -9130,3 +9130,13 @@ body,
   .aluxor-quote-app-frame-shell { margin-left: -6px; margin-right: -6px; border-radius: 12px; }
   .aluxor-quote-app-frame { height: 82vh; min-height: 680px; }
 }
+
+.auth-recovery {
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: #17654e;
+  text-decoration: underline;
+  font-weight: 600;
+  cursor: pointer;
+}

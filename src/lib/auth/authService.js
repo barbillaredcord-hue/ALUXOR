@@ -53,7 +53,19 @@ export function onAuthStateChange(callback) {
   return subscription;
 }
 
+export function requestPasswordReset(email) {
+  return supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: window.location.origin + "/",
+  });
+}
+
+export function changePassword(password) {
+  return supabase.auth.updateUser({ password });
+}
+
 export const AuthService = {
+  requestPasswordReset,
+  changePassword,
   signUp,
   signIn,
   signOut,

@@ -233,6 +233,8 @@ function App() {
   const productionDeletionRefreshRef = useRef(null);
   const projectProductionRef = useRef({ active: null, orders: [] });
   const {
+    recovering,
+    finishRecovery,
     authSession,
     authLoading,
     signOutLoading,
@@ -884,7 +886,7 @@ function App() {
   );
 
   return (
-    <AuthGate session={authSession} loading={authLoading}>
+    <AuthGate session={authSession} loading={authLoading} recovering={recovering} finishRecovery={finishRecovery}>
       {workspaceLoading
         || !activeWorkspace
         || hydratedWorkspaceId !== activeWorkspace.id
