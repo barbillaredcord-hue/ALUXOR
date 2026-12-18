@@ -30,3 +30,33 @@ describe('idempotencia de la cola offline de cotizaciones', () => {
     expect(OfflineQueue.loadQueue()[0].payload.id).toBe(QUOTE_ID);
   });
 });
+
+describe('cotización sin conexión en dispositivos compartidos', () => {
+  beforeEach(() => { globalThis.localStorage = storageMock(); });
+  const operation = {
+    type: 'create', workspaceId: 'ws', quoteId: QUOTE_ID, userId: 'uno',
+    payload: { id: QUOTE_ID, total: 30 },
+  };
+
+  it('mantiene separados los pendientes de cada cuenta y taller', () => {
+    OfflineQueue.enqueueOperation(operation);
+    OfflineQueue.enqueueOperation({ ...operation, userId: 'dos', payload: { total: 42 } });
+    expect(OfflineQueue.forAccount('ws', 'uno')[0].payload.total).toBe(30);
+    expect(OfflineQueue.forAccount('ws', 'dos')[0].payload.total).toBe(42);
+    expect(OfflineQueue.forAccount('otro', 'uno')).toEqual([]);
+    expect(OfflineQueue.forAccount('ws', 'tres')).toEqual([]);
+  });
+
+  it('no muestra operaciones antiguas sin propietario al reabrir sin conexión', () => {
+    OfflineQueue.enqueueOperation({ ...operation, userId: undefined });
+    expect(OfflineQueue.forAccount('ws', 'uno', false)).toEqual([]);
+    expect(OfflineQueue.forAccount('ws', 'uno')).toHaveLength(1);
+  });
+
+  it('avisa si se agota el espacio al editar y conserva la última versión guardada', () => {
+    OfflineQueue.enqueueOperation(operation);
+    localStorage.setItem = () => { throw new Error('Quota exceeded'); };
+    expect(OfflineQueue.enqueueOperation({ ...operation, payload: { total: 45 } })).toBeNull();
+    expect(OfflineQueue.loadQueue()[0].payload.total).toBe(30);
+  });
+});

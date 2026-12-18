@@ -418,8 +418,11 @@ export function resetQuoteEditingState({
 
 export default function useQuotes({
   authSession,
+  authLoading = false,
   activeWorkspace,
   workspaceAccessStatus,
+  localOnly = false,
+  canSyncQuotes = true,
   activeSection,
   setActiveSection,
   appLogo,
@@ -482,6 +485,11 @@ export default function useQuotes({
   const [lastSyncAt, setLastSyncAt] = useState('');
   const [pdfEditor, setPdfEditor] = useState(null);
   const [hydratedQuoteWorkspaceId, setHydratedQuoteWorkspaceId] = useState(null);
+  function pendingOperations() {
+    if (!localOnly && !canSyncQuotes) return [];
+    return OfflineQueue.forAccount(activeWorkspace?.id, authSession?.user?.id, !localOnly);
+  }
+
   const previousActiveSectionRef = useRef(activeSection);
 
   useEffect(() => {
@@ -510,15 +518,28 @@ export default function useQuotes({
     setActiveQuoteIdentity(null);
     setSelectedHistoryPreview(null);
     setPdfEditor(null);
-    const storedHistory = historyForWorkspace(
+    const pending = pendingOperations();
+    const queuedItems = pending.filter(operation => operation.payload).map(operation =>
+      QuoteAdapter.quoteRowToHistoryItem({
+        ...operation.payload,
+        id: operation.quoteId,
+        workspace_id: workspaceId,
+        version: operation.expectedVersion || 0,
+        created_at: operation.createdAt,
+        updated_at: operation.createdAt,
+      })
+    );
+    const storedHistory = localOnly ? [] : historyForWorkspace(
       StorageEngine.loadHistory(storageHelpers),
       workspaceId,
     );
-    historyRef.current = storedHistory;
-    setHistory(storedHistory);
-    setPendingOfflineCount(OfflineQueue.getPendingCount());
+    const restored = HistoryEngine.mergeHistoryItems(storedHistory, queuedItems);
+    historyRef.current = restored;
+    setHistory(restored);
+    setPendingOfflineCount(pending.length);
+    if (localOnly) setSyncStatus('El trabajo se guarda en este dispositivo hasta reconectar.');
     setHydratedQuoteWorkspaceId(workspaceId);
-  }, [activeWorkspace?.id]);
+  }, [activeWorkspace?.id, authSession?.user?.id]);
 
   useEffect(() => {
     if (!['suspended', 'revoked'].includes(workspaceAccessStatus)) return;
@@ -531,7 +552,7 @@ export default function useQuotes({
     setSelectedHistoryPreview(null);
     setPendingOfflineCount(0);
     setHydratedQuoteWorkspaceId(null);
-    OfflineQueue.clearQueue();
+    // Pending operations remain scoped until this account regains verified access.
     StorageEngine.saveHistory([]);
   }, [workspaceAccessStatus]);
 
@@ -866,8 +887,12 @@ const merge = mergeRemoteQuoteForms({
 
   useEffect(() => {
     historyRef.current = history;
-    if (!activeWorkspace?.id || hydratedQuoteWorkspaceId !== activeWorkspace.id) return;
-    StorageEngine.saveHistory(history);
+    if (localOnly || !activeWorkspace?.id || hydratedQuoteWorkspaceId !== activeWorkspace.id) return;
+    try {
+      StorageEngine.saveHistory(history);
+    } catch {
+      setSyncStatus('Espacio insuficiente para guardar el historial en este dispositivo.');
+    }
   }, [activeWorkspace?.id, history, hydratedQuoteWorkspaceId]);
 
   async function loadRemoteQuotes(options = {}) {
@@ -880,7 +905,7 @@ const merge = mergeRemoteQuoteForms({
     const preserveStatus = Boolean(options?.preserveStatus);
     const fromRealtime = Boolean(options?.fromRealtime);
 
-    if (!userId || !workspaceId) return;
+    if (localOnly || !userId || !workspaceId) return;
 
     if (
       fromRealtime
@@ -930,8 +955,7 @@ const merge = mergeRemoteQuoteForms({
 
       const remoteRows = Array.isArray(data) ? data : [];
       const remoteHistory = remoteRows.map(QuoteAdapter.quoteRowToHistoryItem);
-      const pendingOperations = OfflineQueue.loadQueue()
-        .filter((operation) => operation.workspaceId === workspaceId);
+      const pendingOperations = OfflineQueue.forAccount(workspaceId, userId);
       const pendingCreateOperations = pendingOperations
         .filter((operation) => operation.type === 'create');
       const pendingUpdateIds = new Set(
@@ -960,6 +984,7 @@ const merge = mergeRemoteQuoteForms({
       ));
       const protectedLocalHistory = historyRef.current.filter((item) => (
         !isRemoteQuoteId(item.id) || pendingUpdateIds.has(item.id)
+          || pendingCreateOperations.some(operation => operation.quoteId === item.id)
       ));
       const merged = HistoryEngine.mergeHistoryItems(
         safeRemoteHistory,
@@ -1009,7 +1034,7 @@ const merge = mergeRemoteQuoteForms({
     const userId = authSession?.user?.id;
     const workspaceId = activeWorkspace?.id;
 
-    if (!userId || !workspaceId) {
+    if (localOnly || !userId || !workspaceId) {
       remoteQuotesRequestRef.current = {
         id: remoteQuotesRequestRef.current.id + 1,
         inFlight: false,
@@ -1051,13 +1076,13 @@ const merge = mergeRemoteQuoteForms({
         onVisibilityChange
       );
     };
-  }, [authSession?.user?.id, activeWorkspace?.id]);
+  }, [authSession?.user?.id, activeWorkspace?.id, localOnly, canSyncQuotes]);
 
   useEffect(() => {
     const userId = authSession?.user?.id;
     const workspaceId = activeWorkspace?.id;
 
-    if (!userId || !workspaceId) return undefined;
+    if (localOnly || !userId || !workspaceId) return undefined;
 
     let subscriptionActive = true;
     const unsubscribe = QuoteRepository.subscribeQuotes(
@@ -1253,7 +1278,7 @@ const merge = mergeRemoteQuoteForms({
       quoteRealtimeNeedsReloadRef.current = false;
       unsubscribe();
     };
-  }, [authSession?.user?.id, activeWorkspace?.id]);
+  }, [authSession?.user?.id, activeWorkspace?.id, localOnly, canSyncQuotes]);
 
   useEffect(() => {
     const user = authSession?.user;
@@ -1265,7 +1290,7 @@ const merge = mergeRemoteQuoteForms({
         ? activeQuoteIdentity.id
         : null;
 
-    if (!user?.id || !workspaceId || !quoteId) {
+    if (localOnly || !user?.id || !workspaceId || !quoteId) {
       setQuoteCollaborators([]);
       setQuotePresenceStatus('CLOSED');
       quotePresenceRef.current = null;
@@ -1319,6 +1344,7 @@ const merge = mergeRemoteQuoteForms({
   }, [
     authSession?.user?.id,
     authSession?.user?.email,
+    localOnly,
     activeWorkspace?.id,
     activeQuoteIdentity?.id,
     activeQuoteIdentity?.remote,
@@ -1328,11 +1354,14 @@ const merge = mergeRemoteQuoteForms({
     const userId = authSession?.user?.id;
     const workspaceId = activeWorkspace?.id;
 
-    if (!userId || !workspaceId) return undefined;
+    if (localOnly || !userId || !workspaceId) return undefined;
 
     const processQueue = () => {
       void processOfflineQueue();
     };
+    const retry = window.setInterval(() => {
+      if (navigator.onLine && pendingOperations().some(operation => !operation.conflict)) processQueue();
+    }, 30000);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') processQueue();
     };
@@ -1343,11 +1372,12 @@ const merge = mergeRemoteQuoteForms({
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
+      window.clearInterval(retry);
       window.removeEventListener('online', processQueue);
       window.removeEventListener('focus', processQueue);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [authSession?.user?.id, activeWorkspace?.id]);
+  }, [authSession?.user?.id, activeWorkspace?.id, localOnly, canSyncQuotes]);
 
   function markLegacyHistoryUnavailable() {
     legacyHistoryAvailabilityRef.current.unavailableUntil =
@@ -1488,7 +1518,7 @@ const merge = mergeRemoteQuoteForms({
   }
 
   useEffect(() => {
-    if (authSession?.user?.id) return undefined;
+    if (authSession?.user?.id || authLoading) return undefined;
 
     syncHistory(true);
 
@@ -1514,7 +1544,7 @@ const merge = mergeRemoteQuoteForms({
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [authSession?.user?.id]);
+  }, [authSession?.user?.id, authLoading]);
 
   function updateDirtyQuoteForm(updater) {
     if (isProjectReadOnly(getActiveProductionOrder?.())) return false;
@@ -1823,7 +1853,7 @@ const merge = mergeRemoteQuoteForms({
   }
 
   function refreshPendingOfflineCount() {
-    const count = OfflineQueue.getPendingCount();
+    const count = pendingOperations().length;
     setPendingOfflineCount(count);
     return count;
   }
@@ -1836,6 +1866,7 @@ const merge = mergeRemoteQuoteForms({
     payload = null,
   }) {
     const operation = OfflineQueue.enqueueOperation({
+      userId: authSession?.user?.id,
       type,
       createdAt: Date.now(),
       attempts: 0,
@@ -1850,7 +1881,7 @@ const merge = mergeRemoteQuoteForms({
   }
 
   function removeQueuedQuoteOperations(type, workspaceId, quoteId) {
-    OfflineQueue.loadQueue()
+    pendingOperations()
       .filter((operation) => (
         operation.type === type
         && operation.workspaceId === workspaceId
@@ -1950,11 +1981,12 @@ const merge = mergeRemoteQuoteForms({
   }
 
   async function processOfflineQueue() {
+    if (localOnly || !canSyncQuotes) return;
     const userId = authSession?.user?.id;
     const workspaceId = activeWorkspace?.id;
 
     if (!navigator.onLine) {
-      if (OfflineQueue.getPendingCount() > 0) setSyncStatus('Sin conexión');
+      if (pendingOperations().length > 0) setSyncStatus('Sin conexión');
       return;
     }
 
@@ -1976,8 +2008,7 @@ const merge = mergeRemoteQuoteForms({
     let currentOperation = null;
 
     try {
-      const operations = OfflineQueue.loadQueue()
-        .filter((operation) => operation.workspaceId === workspaceId)
+      const operations = pendingOperations()
         .sort((left, right) => left.createdAt - right.createdAt);
 
       for (const operation of operations) {
@@ -2064,6 +2095,10 @@ const merge = mergeRemoteQuoteForms({
           continue;
         }
 
+        // An edit in another tab can replace a pending operation during the request.
+        const latest = pendingOperations().find(item => item.id === operation.id);
+        if (!latest || JSON.stringify(latest.payload) !== JSON.stringify(operation.payload)
+            || latest.type !== operation.type) continue;
         OfflineQueue.removeOperation(operation.id);
         refreshPendingOfflineCount();
         syncedCount += 1;
@@ -2160,6 +2195,11 @@ const merge = mergeRemoteQuoteForms({
     const navigateToHistory = !silent && options.navigateToHistory !== false;
     const editSession = quoteEditSessionRef.current;
     const saveForm = options.formOverride || latestQuoteFormRef.current || form;
+    if (silent && !activeQuoteIdentityRef.current
+        && !hasRealQuoteFormChanges(defaults, saveForm)) return;
+    if (silent && activeQuoteIdentityRef.current &&
+        pendingOperations().some(operation => operation.quoteId === activeQuoteIdentityRef.current.id &&
+          operation.payload && !hasRealQuoteFormChanges(operation.payload.form_data, saveForm))) return;
     const saveQuote = Quote.calculateQuote(saveForm, quoteHelpers);
 
     if (isProjectReadOnly(getActiveProductionOrder?.())) {
@@ -2216,6 +2256,7 @@ const merge = mergeRemoteQuoteForms({
       estadoCotizacion: status,
     };
     const item = {
+      workspaceId: activeWorkspace?.id,
       id: currentIdentity?.id || createUuid(),
       createdAt: currentIdentity?.createdAt || now,
       updatedAt: now,
@@ -2237,20 +2278,22 @@ const merge = mergeRemoteQuoteForms({
       ...(currentIdentity?.version ? { version: currentIdentity.version } : {}),
     };
 
-    const nextHistory = HistoryEngine.mergeHistoryItems([item], historyRef.current);
+    const nextHistory = HistoryEngine.mergeHistoryItems(
+      [item],
+      historyRef.current.filter(previous => previous.id !== item.id),
+    );
     historyRef.current = nextHistory;
     setHistory(nextHistory);
-    StorageEngine.saveHistory(nextHistory);
     const shouldUseLegacyBackup = !supabaseTransportActiveRef.current;
 
     const legacySave = shouldUseLegacyBackup
       ? saveHistoryRemote(nextHistory)
       : Promise.resolve(nextHistory);
     if (!silent) {
-      setSyncStatus('Guardada localmente · pendiente de sincronizar');
+      setSyncStatus('Guardando cotización…');
     }
 
-    if (navigateToHistory) {
+    if (navigateToHistory && !localOnly && navigator.onLine) {
       setActiveSection('historial');
     }
     const localIdentity = {
@@ -2265,7 +2308,7 @@ const merge = mergeRemoteQuoteForms({
     activeQuoteIdentityRef.current = localIdentity;
     setActiveQuoteIdentity(localIdentity);
 
-    if (hasRemoteIdentity && canSyncProductionFromQuoteStatus(status)) {
+    if (!localOnly && hasRemoteIdentity && canSyncProductionFromQuoteStatus(status)) {
       syncProductionOrderFromQuote(
         currentIdentity.id,
         historyForm,
@@ -2303,16 +2346,12 @@ const merge = mergeRemoteQuoteForms({
     if (payloadError || !payload) {
       quoteSaveInFlightRef.current = false;
       quoteSaveOperationRef.current = null;
-      void Promise.resolve(legacySave).finally(() => {
-        if (isCurrentQuoteEditSession(quoteEditSessionRef, editSession)) {
-          setSyncStatus('Guardada localmente · pendiente de sincronizar');
-        }
-      });
+      setSyncStatus('No se pudo preparar la cotización. Revisa el folio y los importes.');
       return;
     }
 
-    if (!userId || !navigator.onLine) {
-      enqueueOfflineQuoteOperation({
+    if (localOnly || !userId || !navigator.onLine) {
+      const queued = enqueueOfflineQuoteOperation({
         type: hasRemoteIdentity ? 'update' : 'create',
         workspaceId,
         quoteId: item.id,
@@ -2321,7 +2360,10 @@ const merge = mergeRemoteQuoteForms({
       });
       quoteSaveInFlightRef.current = false;
       quoteSaveOperationRef.current = null;
-      setSyncStatus('Guardada localmente · pendiente de sincronizar');
+      setQuoteCollaborationStatus(queued ? 'Pendiente de sincronizar' : 'Error al guardar');
+      setSyncStatus(queued
+        ? 'Guardada en este dispositivo · pendiente de sincronizar'
+        : 'No se pudo guardar. Revisa el espacio disponible antes de salir.');
       return;
     }
 
@@ -2757,7 +2799,7 @@ const merge = mergeRemoteQuoteForms({
         quoteAutoSaveTimerRef.current = null;
       }
     };
-  }, [form, activeSection]);
+  }, [form, activeSection, localOnly]);
   useEffect(() => {
     const previousSection = previousActiveSectionRef.current;
     previousActiveSectionRef.current = activeSection;

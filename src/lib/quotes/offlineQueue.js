@@ -73,6 +73,7 @@ function sanitizeOperation(operation) {
     createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
     attempts: Number.isInteger(attempts) && attempts >= 0 ? attempts : 0,
     workspaceId,
+    ...(text(operation.userId) ? { userId: text(operation.userId) } : {}),
     quoteId,
     expectedVersion:
       type === 'update' && Number.isInteger(expectedVersion) && expectedVersion > 0
@@ -136,7 +137,8 @@ export function enqueueOperation(operation) {
 
   const queue = loadQueue();
   const existingIndex = queue.findIndex((item) => (
-    item.workspaceId === candidate.workspaceId
+    item.userId === candidate.userId
+    && item.workspaceId === candidate.workspaceId
     && item.quoteId === candidate.quoteId
   ));
 
@@ -155,11 +157,9 @@ export function enqueueOperation(operation) {
     queue.push(candidate);
   }
 
-  const saved = saveQueue(queue);
-  return saved.find((item) => (
-    item.workspaceId === candidate.workspaceId
-    && item.quoteId === candidate.quoteId
-  )) || null;
+  const expected = existingIndex >= 0 ? queue[existingIndex] : candidate;
+  const saved = saveQueue(queue).find(item => item.id === expected.id);
+  return JSON.stringify(saved) === JSON.stringify(sanitizeOperation(expected)) ? saved : null;
 }
 
 export function removeOperation(id) {
@@ -195,11 +195,18 @@ export function clearQueue() {
   }
 }
 
+export function forAccount(workspaceId, userId, includeLegacy = true) {
+  if (!workspaceId || !userId) return [];
+  return loadQueue().filter(operation => operation.workspaceId === workspaceId &&
+    (operation.userId === userId || (includeLegacy && !operation.userId)));
+}
+
 export function getPendingCount() {
   return loadQueue().length;
 }
 
 export const OfflineQueue = {
+  forAccount,
   loadQueue,
   saveQueue,
   enqueueOperation,

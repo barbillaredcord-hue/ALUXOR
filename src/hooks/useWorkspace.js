@@ -6,7 +6,8 @@ import {
   canManageUsers,
   canManageWorkspaceSettings,
 } from '../lib/workspace/permissions.js';
-import { storageHelpers } from '../app/config/helpers.js';
+import { rememberQuoteAccess, offlineAccess } from '../lib/workspace/offlineAccess.js';
+import { isNetworkError, storageHelpers } from '../app/config/helpers.js';
 import { isProjectReadOnly } from '../lib/production/productionEngine.js';
 
 const SELECTED_WORKSPACE_KEY = 'aluxor.selectedWorkspaceId';
@@ -37,6 +38,9 @@ export default function useWorkspace({
   StorageEngine,
   getActiveProductionOrder,
 }) {
+  const [cachedWorkspace, setCachedWorkspace] = useState(null);
+  const offlineWorkspace = cachedWorkspace?.userId === authSession?.user?.id
+    ? cachedWorkspace : null;
   const [activeWorkspace, setActiveWorkspace] = useState(null);
   const [activeMembership, setActiveMembership] = useState(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
@@ -56,6 +60,8 @@ export default function useWorkspace({
 
   function refreshWorkspace(options = {}) {
     if (options.reset) {
+      rememberQuoteAccess(null);
+      setCachedWorkspace(null);
       setActiveWorkspace(null);
       setActiveMembership(null);
       setWorkspaceAccessStatus(null);
@@ -75,6 +81,7 @@ export default function useWorkspace({
     const userId = authSession?.user?.id;
 
     if (!userId) {
+      setCachedWorkspace(null);
       setActiveWorkspace(null);
       setActiveMembership(null);
       setWorkspaceSettings(null);
@@ -89,10 +96,30 @@ export default function useWorkspace({
     setWorkspaceLoading(true);
     setWorkspaceError('');
 
+    const preferredId = readSelectedWorkspaceId();
+    function handleUnavailable(error) {
+      if (!active) return;
+      const temporary = isNetworkError(error) || error?.status >= 500 || /load failed/i.test(error?.message);
+      const cached = temporary ? offlineAccess(authSession, preferredId) : null;
+      setCachedWorkspace(cached);
+      setActiveWorkspace(null);
+      setActiveMembership(null);
+      setWorkspaceAccessStatus(null);
+      setWorkspaceError(cached ? '' : 'Conéctate para verificar tu acceso al taller e inténtalo de nuevo.');
+    }
+
     async function resolveWorkspace() {
+      if (!navigator.onLine) {
+        handleUnavailable(new Error('Sin conexión'));
+        return;
+      }
       const listed = await WorkspaceService.listWorkspaces(userId);
-      if (!listed.error) setAvailableWorkspaces(listed.data || []);
-      const preferredId = readSelectedWorkspaceId();
+      if (!active) return;
+      if (!listed.error) {
+        setAvailableWorkspaces(listed.data || []);
+        const preferred = listed.data?.find(entry => entry.workspace.id === preferredId);
+        rememberQuoteAccess(userId, preferred?.workspace, preferred?.membership);
+      }
       let result = await WorkspaceService.getCurrentWorkspace(userId, preferredId);
 
       if (shouldBootstrapWorkspace(result, listed)) {
@@ -104,13 +131,11 @@ export default function useWorkspace({
       if (!active) return;
 
       if (result.error) {
-        setActiveWorkspace(null);
-        setActiveMembership(null);
-        setWorkspaceAccessStatus(null);
-        setWorkspaceError('No fue posible resolver tu workspace. Intenta nuevamente.');
+        handleUnavailable(result.error);
         return;
       }
-
+      setCachedWorkspace(null);
+      rememberQuoteAccess(userId, result.workspace, result.membership);
       setActiveWorkspace(result.workspace);
       setActiveMembership(result.membership);
       if (result.workspace?.id) saveSelectedWorkspaceId(result.workspace.id);
@@ -122,20 +147,26 @@ export default function useWorkspace({
     }
 
     resolveWorkspace()
-      .catch(() => {
-        if (active) {
-          setActiveWorkspace(null);
-          setActiveMembership(null);
-          setWorkspaceAccessStatus(null);
-          setWorkspaceError('No fue posible resolver tu workspace. Intenta nuevamente.');
-        }
-      })
+      .catch(handleUnavailable)
       .finally(() => {
         if (active) setWorkspaceLoading(false);
       });
 
     return () => { active = false; };
   }, [authSession?.user?.id, workspaceResolutionVersion]);
+
+  useEffect(() => {
+    if (!authSession?.user?.id || (!offlineWorkspace && !workspaceError)) return undefined;
+    const retry = () => {
+      if (navigator.onLine) refreshWorkspace();
+    };
+    window.addEventListener('online', retry);
+    const timer = window.setInterval(retry, 30000);
+    return () => {
+      window.removeEventListener('online', retry);
+      window.clearInterval(timer);
+    };
+  }, [authSession?.user?.id, offlineWorkspace, workspaceError]);
 
   async function createWorkspace(name) {
     if (workspaceCreationInFlightRef.current || workspaceCreationLoading) {
@@ -203,6 +234,7 @@ export default function useWorkspace({
       setActiveMembership(null);
       setWorkspaceSettings(null);
       setAppLogo('');
+      rememberQuoteAccess(null);
       setWorkspaceAccessStatus(status === 'suspended' ? 'suspended' : 'revoked');
       setCatalog(catalogDefaults);
       setTypeDetails(defaultTypeDetails);
@@ -216,6 +248,7 @@ export default function useWorkspace({
         blockAccess(result.data?.membership_status || 'revoked');
         return;
       }
+      rememberQuoteAccess(userId, activeWorkspace, result.data);
       setActiveMembership(result.data);
     };
 
@@ -326,6 +359,7 @@ export default function useWorkspace({
   }
 
   return {
+    offlineWorkspace,
     activeWorkspace,
     activeMembership,
     workspaceLoading,

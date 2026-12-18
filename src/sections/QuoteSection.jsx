@@ -54,7 +54,7 @@ export function QuoteStatusControl({
         <strong>{displayStatus}</strong>
         <p className="advanced-note">Estado controlado por Producción</p>
         <div className="actions compact">
-          <button type="button" className="ghost" onClick={onOpenProduction}>Abrir Producción</button>
+          <button type="button" className="ghost" disabled={!onOpenProduction} onClick={onOpenProduction}>Abrir Producción</button>
           {!readOnly && <button type="button" className="ghost" onClick={onCancelProject}>Cancelar proyecto</button>}
         </div>
       </div>
@@ -276,7 +276,7 @@ export default function QuoteSection({
                 ))}
               </div>
 
-              <MaterialStudioLauncher onOpen={onOpenMaterialStudio} />
+              {onOpenMaterialStudio && <MaterialStudioLauncher onOpen={onOpenMaterialStudio} />}
 
               <div className="quote-accordion-list">
                 <details className="quote-accordion">
@@ -351,7 +351,7 @@ export default function QuoteSection({
                 <details className="quote-accordion">
                   <DashboardSummary number="04" icon={Layers} title="Materiales de cotización" description="Compra, merma, margen y utilidad por material." status={quote.material > 0 ? 'Completo' : 'Revisar'} highlight />
                   <div className="actions compact">
-                    <button type="button" className="ghost" onClick={onOpenMaterialStudio}>
+                    <button type="button" className="ghost" disabled={!onOpenMaterialStudio} onClick={onOpenMaterialStudio}>
                       Abrir BR Material Studio
                     </button>
                   </div>
