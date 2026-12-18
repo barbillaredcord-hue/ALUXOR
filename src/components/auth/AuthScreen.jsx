@@ -1,8 +1,10 @@
 import { useState } from "react";
+import NotificationsSettings from "../settings/NotificationsSettings";
 import { AuthService } from "../../lib/auth/authService";
 import { messageForAuthError, signInWithRetry } from "../../lib/auth/access";
 
 export default function AuthScreen({ finishRecovery }) {
+  const [showStatus, setShowStatus] = useState(false);
   const changing = Boolean(finishRecovery);
   const [confirmation, setConfirmation] = useState("");
   const [retrying, setRetrying] = useState(false);
@@ -235,6 +237,12 @@ export default function AuthScreen({ finishRecovery }) {
             </button>
           )}
         </form>
+
+        <button className="br-availability-toggle" type="button" aria-expanded={showStatus}
+          onClick={() => setShowStatus(!showStatus)}>
+          {showStatus ? "Ocultar estado del servicio" : "Ver estado del servicio"}
+        </button>
+        {showStatus && <NotificationsSettings compact />}
 
         <p className="auth-footnote">
           Tus credenciales se procesan mediante Supabase Auth.

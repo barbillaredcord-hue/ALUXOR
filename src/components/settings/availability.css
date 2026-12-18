@@ -1,0 +1,37 @@
+.br-availability {
+  background: #fffef9;
+  color: #1c312b;
+  border: 1px solid #d3ded7;
+  border-radius: 16px;
+  padding: clamp(12px, 3vw, 24px);
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.45;
+  max-width: 640px;
+}
+.br-availability h3 { margin: 0 0 12px; }
+.br-availability h4 { margin: 20px 0 5px; }
+.br-availability p { margin: 4px 0 10px; color: #465a54; }
+.br-availability a, .br-availability-toggle { color: #14614e; text-decoration: underline; }
+.br-availability a { display: inline-block; padding: 10px 0; }
+.br-availability button, .br-availability-toggle {
+  padding: 10px 12px;
+  min-height: 44px;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.br-availability button { background: #17654e; color: white; border-radius: 10px; margin-top: 10px; }
+.br-availability-toggle { background: transparent; width: 100%; }
+.br-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  border-bottom: 1px solid #dde6df;
+  padding: 9px 0;
+  color: #14614e;
+}
+.br-check[data-ok="false"] { color: #992c24; }
+.br-check time { color: #485851; font-size: 13px; }
