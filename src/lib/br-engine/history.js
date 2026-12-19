@@ -102,36 +102,3 @@ export function recoverLegacyHistoryFromLocalStorage(helpers = {}) {
 
   return normalizeHistory(recovered);
 }
-
-export async function requestHistory(options = {}, helpers = {}) {
-  const configuredHistoryApi = import.meta?.env?.VITE_HISTORY_API_URL;
-  const { historyApi = configuredHistoryApi || '/api/history' } = helpers;
-  const response = await fetch(historyApi, {
-    cache: 'no-store',
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      ...(options.headers || {}),
-    },
-  });
-
-  const contentType = response.headers.get('content-type') || '';
-
-  if (!response.ok) {
-    const error = new Error(`No se pudo sincronizar el historial (${response.status})`);
-    error.code = 'LEGACY_HISTORY_HTTP_ERROR';
-    error.status = response.status;
-    throw error;
-  }
-
-  if (!contentType.includes('application/json')) {
-    const error = new Error('Servidor de historial no disponible; usando copia local');
-    error.code = 'LEGACY_HISTORY_INVALID_RESPONSE';
-    error.status = response.status;
-    throw error;
-  }
-
-  const data = await response.json();
-  return normalizeHistory(data.history || []);
-}
