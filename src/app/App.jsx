@@ -12,6 +12,8 @@ import {
   RefreshCw,
   Ruler,
 } from 'lucide-react';
+import { useOfflineStatus } from '../pwa.js';
+import { storageHelpers } from '../app/config/helpers.js';
 import AuthGate from '../components/auth/AuthGate.jsx';
 import UserSessionCard from '../components/auth/UserSessionCard.jsx';
 import Field from '../components/Field.jsx';
@@ -210,7 +212,8 @@ export function applyFocusedProjectSelection({
 
 function App() {
   const [largeText, setLargeText] = useState(false);
-  const [activeSection, setActiveSection] = useState('inicio');
+  const [section, setActiveSection] = useState('inicio');
+  const { connected, shellReady } = useOfflineStatus();
   const [inventoryProjectId, setInventoryProjectId] = useState(null);
   const [receivingProjectId, setReceivingProjectId] = useState(null);
   const [receivingTargetReceptionId, setReceivingTargetReceptionId] = useState(null);
@@ -244,6 +247,7 @@ function App() {
   });
   const {
     activeWorkspace,
+    offlineWorkspace,
     activeMembership,
     workspaceLoading,
     workspaceError,
@@ -277,6 +281,13 @@ function App() {
     getActiveProductionOrder: () => projectProductionRef.current.active,
   });
   authWorkspaceRefreshRef.current = refreshWorkspace;
+  const activeSection = offlineWorkspace && section !== 'cotizador-aluxor' ? 'cotizador' : section;
+  useEffect(() => {
+    if (!offlineWorkspace) return;
+    if (section !== 'cotizador-aluxor') setActiveSection('cotizador');
+    catalogHydrationRef.current.setCatalog(StorageEngine.loadCatalog(storageHelpers));
+    catalogHydrationRef.current.setTypeDetails(StorageEngine.loadTypeDetails(storageHelpers));
+  }, [offlineWorkspace?.id]);
   const {
     form,
     setForm,
@@ -342,7 +353,10 @@ function App() {
     syncQuoteNoteFromProduction,
   } = useQuotes({
     authSession,
-    activeWorkspace,
+    authLoading,
+    activeWorkspace: activeWorkspace || offlineWorkspace,
+    localOnly: Boolean(offlineWorkspace),
+    canSyncQuotes: canEditWorkspaceQuotes,
     workspaceAccessStatus,
     activeSection,
     setActiveSection,
@@ -885,6 +899,193 @@ function App() {
     />
   );
 
+  const renderQuoteTools = () => (
+    <>
+        {activeSection === 'cotizador-aluxor' && <AluxorQuoteAppSection userId={authSession?.user?.id} workspaceId={activeWorkspace?.id || offlineWorkspace?.id} />}
+
+        {['cotizador', 'cotizador-rellenado'].includes(activeSection) && (
+          <QuoteSection
+            mode={activeSection === 'cotizador-rellenado' ? 'filled' : 'full'}
+            quoteProfiles={quoteProfiles}
+            applyQuoteProfile={applyQuoteProfile}
+            quickCalc={quickCalc}
+            updateQuickCalc={updateQuickCalc}
+            form={form}
+            quote={quote}
+            quoteHelpers={quoteHelpers}
+            quickAreaPorPieza={quickAreaPorPieza}
+            quickCostoM2={quickCostoM2}
+            quickCostoLineal={quickCostoLineal}
+            quickHojasComprar={quickHojasComprar}
+            quickPiezasComprar={quickPiezasComprar}
+            quickCompraSinMerma={quickCompraSinMerma}
+            quickCompraConMerma={quickCompraConMerma}
+            quickPricing={quickPricing}
+            quickTotalClienteSinMargen={quickTotalClienteSinMargen}
+            quickTotalClienteConMargen={quickTotalClienteConMargen}
+            quickProfit={quickProfit}
+            quickProfitPercent={quickProfitPercent}
+            decimal={decimal}
+            money={money}
+            copyText={copyText}
+            quickCalcText={quickCalcText}
+            applyQuickCalcToMaterial={applyQuickCalcToMaterial}
+            onOpenMaterialStudio={offlineWorkspace ? undefined : () => openMaterialCalculator({ sourceSection: 'cotizador' })}
+            guideFor={guideFor}
+            input={input}
+            textareaInput={textareaInput}
+            currentTypeOptions={currentTypeOptions}
+            update={update}
+            updateMeasureItem={updateMeasureItem}
+            numberValue={numberValue}
+            removeMeasureItem={removeMeasureItem}
+            addMeasureItem={addMeasureItem}
+            updateMaterialItem={updateMaterialItem}
+            removeMaterialItem={removeMaterialItem}
+            addMaterialItem={addMaterialItem}
+            updateAccessoryItem={updateAccessoryItem}
+            removeAccessoryItem={removeAccessoryItem}
+            addAccessoryItem={addAccessoryItem}
+            dataHealth={dataHealth}
+            floatingSummary={floatingSummary}
+            startSummaryDrag={startSummaryDrag}
+            setFloatingSummary={setFloatingSummary}
+            saveToHistory={saveToHistory}
+            openPrint={openPrint}
+            openWhatsApp={openWhatsApp}
+            chainInsights={chainInsights}
+            professionalAnalysis={professionalAnalysis}
+            collaborationStatus={offlineWorkspace || !connected ? 'Modo local' : quoteCollaborationStatus}
+            legacyHistoryStatus={legacyHistoryStatus}
+            quoteFieldConflicts={quoteFieldConflicts}
+            quoteCollaborators={quoteCollaborators}
+            quotePresenceStatus={quotePresenceStatus}
+            onQuoteFieldFocus={handleQuoteFieldFocus}
+            onQuoteFieldBlur={handleQuoteFieldBlur}
+            quoteDisplayStatus={quoteDisplayStatus}
+            quoteStatusLocked={quoteStatusLocked}
+            readOnly={projectReadOnly}
+            onOpenProduction={offlineWorkspace ? undefined : () => {
+              if (activeProductionOrder) setSelectedProductionOrderId(activeProductionOrder.id);
+              setActiveSection('produccion');
+            }}
+            onCancelProject={() => update('estadoCotizacion', 'Cancelada')}
+          />
+        )}
+        {pdfEditor && (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Editar documento profesional">
+            <section className="panel pdf-editor-modal">
+              <div className="section-head">
+                <div>
+                  <h2>Editar documento profesional</h2>
+                  <p>Revisa el documento antes de generar PDF cliente o interno.</p>
+                </div>
+              </div>
+              <div className="actions compact">
+                <button type="button" className={pdfEditor.view === 'client' ? '' : 'ghost'} onClick={() => setPdfEditor((current) => ({ ...current, view: 'client' }))}>Vista cliente</button>
+                <button type="button" className={pdfEditor.view === 'business' ? '' : 'ghost'} onClick={() => setPdfEditor((current) => ({ ...current, view: 'business' }))}>Vista interna</button>
+              </div>
+              <div className="form-grid">
+                {[
+                  ['titulo', 'Título'],
+                  ['cliente', 'Cliente'],
+                  ['vigencia', 'Vigencia'],
+                  ['anticipo', 'Anticipo'],
+                  ['saldo', 'Saldo'],
+                  ['total', 'Total'],
+                ].map(([field, label]) => (
+                  <Field key={field} id={`pdf-${field}`} label={label}>
+                    <input
+                      id={`pdf-${field}`}
+                      value={pdfEditor.doc[field] || ''}
+                      readOnly={projectReadOnly}
+                      onChange={(event) => setPdfEditor((current) => ({ ...current, doc: { ...current.doc, [field]: event.target.value } }))}
+                    />
+                  </Field>
+                ))}
+                {[
+                  ['descripcion', 'Descripción'],
+                  ['partidas', 'Partidas'],
+                  ['condiciones', 'Condiciones'],
+                  ['notas', 'Notas'],
+                ].map(([field, label]) => (
+                  <Field key={field} id={`pdf-${field}`} label={label}>
+                    <textarea
+                      id={`pdf-${field}`}
+                      value={pdfEditor.doc[field] || ''}
+                      readOnly={projectReadOnly}
+                      onChange={(event) => setPdfEditor((current) => ({ ...current, doc: { ...current.doc, [field]: event.target.value } }))}
+                    />
+                  </Field>
+                ))}
+              </div>
+              <div className="pdf-preview">
+                <h3>{pdfEditor.view === 'business' ? 'Vista interna' : 'Vista cliente'}</h3>
+                <p><strong>Total:</strong> {pdfEditor.doc.total}</p>
+                <p><strong>Anticipo:</strong> {pdfEditor.doc.anticipo} · <strong>Saldo:</strong> {pdfEditor.doc.saldo}</p>
+                {pdfEditor.view === 'business' && (
+                  <p><strong>Interno:</strong> costo {money(quote.internalTotal)}, utilidad {money(quote.profit)}, margen {decimal(quote.profitPercent, 1)}%.</p>
+                )}
+              </div>
+              <div className="actions">
+                <button type="button" onClick={() => generateProfessionalPdf('client')}><FileText size={18} /> Generar PDF cliente</button>
+                <button type="button" className="ghost" onClick={() => generateProfessionalPdf('business')}><ClipboardList size={18} /> Generar PDF interno</button>
+                <button type="button" className="ghost" onClick={() => setPdfEditor(null)}>Cancelar</button>
+              </div>
+            </section>
+          </div>
+        )}
+    </>
+  );
+
+  if (offlineWorkspace && authSession && !recovering && !authLoading) {
+    const embedded = activeSection === 'cotizador-aluxor';
+    return (
+      <main className="content offline-quotes">
+        <section className="panel">
+          <p className="eyebrow">Sin conexión · {offlineWorkspace.name}</p>
+          <h1>{embedded ? 'Cotizador ALUXOR' : 'Cotización local'}</h1>
+          <p role="status">{embedded
+            ? 'El historial de ALUXOR se guarda en este dispositivo. El lector de imágenes requiere internet.'
+            : visibleSyncStatus}</p>
+          <div className="actions">
+            <button type="button" onClick={() => setActiveSection(embedded ? 'cotizador' : 'cotizador-aluxor')}>
+              {embedded ? 'Volver al cotizador' : 'Cotizador ALUXOR'}
+            </button>
+            {!embedded && <>
+              <button type="button" onClick={saveToHistory}>Guardar en dispositivo</button>
+              <button type="button" onClick={() => openPrint('client')}>PDF</button>
+              <button type="button" className="ghost" onClick={handleStartNewQuote}>Nueva cotización</button>
+            </>}
+          </div>
+          {!embedded && <>
+            <details>
+              <summary>Guardadas en este dispositivo ({history.length})</summary>
+              <div className="actions">
+                {history.map(item => (
+                  <button key={item.id} type="button" className="ghost" onClick={() => loadHistoryItem(item)}>
+                    {item.folio} · {item.clienteNombre} · {money(item.total)}
+                  </button>
+                ))}
+              </div>
+            </details>
+            <details>
+              <summary>Catálogo local</summary>
+              <div className="actions">
+                {catalog.map(item => (
+                  <button key={item.id} type="button" className="ghost" onClick={() => applyCatalogItem(item)}>
+                    {item.nombre} · {money(item.precio)}
+                  </button>
+                ))}
+              </div>
+            </details>
+          </>}
+        </section>
+        <section className="work-layer">{renderQuoteTools()}</section>
+      </main>
+    );
+  }
+
   return (
     <AuthGate session={authSession} loading={authLoading} recovering={recovering} finishRecovery={finishRecovery}>
       {workspaceLoading
@@ -990,7 +1191,7 @@ function App() {
           <Accessibility size={18} />
           Letra grande
         </button>
-        <button type="button" className="ghost" onClick={refreshInstalledApp}>
+        <button type="button" className="ghost" disabled={!connected} onClick={refreshInstalledApp}>
           <RefreshCw size={18} />
           Actualizar app
         </button>
@@ -1001,6 +1202,10 @@ function App() {
       <section className={activeSection === 'material-studio' ? 'content material-studio-content' : 'content'}>
         {activeSection !== 'material-studio' && (
         <>
+        {!connected && <p role="status" className="panel">Sin internet · {visibleSyncStatus}</p>}
+        {connected && shellReady && canEditWorkspaceQuotes && activeSection === 'cotizador' && (
+          <p className="eyebrow">Cotizador disponible sin conexión con sesión vigente</p>
+        )}
         <div className="project-context-layer">
         <header className="hero hero-compact">
           <div className="hero-main">
@@ -1029,7 +1234,7 @@ function App() {
           </div>
 
           <div className="hero-actions hero-actions-compact">
-            <button type="button" className="ghost" onClick={refreshInstalledApp}><RefreshCw size={16} /> Actualizar</button>
+            <button type="button" className="ghost" disabled={!connected} onClick={refreshInstalledApp}><RefreshCw size={16} /> Actualizar</button>
             {canEditWorkspaceQuotes && (
               <button type="button" className="ghost" onClick={handleStartNewQuote}><History size={16} /> Nueva cotización</button>
             )}
@@ -1173,140 +1378,7 @@ function App() {
           />
         )}
 
-        {activeSection === 'cotizador-aluxor' && <AluxorQuoteAppSection userId={authSession?.user?.id} workspaceId={activeWorkspace?.id} />}
-
-        {['cotizador', 'cotizador-rellenado'].includes(activeSection) && (
-          <QuoteSection
-            mode={activeSection === 'cotizador-rellenado' ? 'filled' : 'full'}
-            quoteProfiles={quoteProfiles}
-            applyQuoteProfile={applyQuoteProfile}
-            quickCalc={quickCalc}
-            updateQuickCalc={updateQuickCalc}
-            form={form}
-            quote={quote}
-            quoteHelpers={quoteHelpers}
-            quickAreaPorPieza={quickAreaPorPieza}
-            quickCostoM2={quickCostoM2}
-            quickCostoLineal={quickCostoLineal}
-            quickHojasComprar={quickHojasComprar}
-            quickPiezasComprar={quickPiezasComprar}
-            quickCompraSinMerma={quickCompraSinMerma}
-            quickCompraConMerma={quickCompraConMerma}
-            quickPricing={quickPricing}
-            quickTotalClienteSinMargen={quickTotalClienteSinMargen}
-            quickTotalClienteConMargen={quickTotalClienteConMargen}
-            quickProfit={quickProfit}
-            quickProfitPercent={quickProfitPercent}
-            decimal={decimal}
-            money={money}
-            copyText={copyText}
-            quickCalcText={quickCalcText}
-            applyQuickCalcToMaterial={applyQuickCalcToMaterial}
-            onOpenMaterialStudio={() => openMaterialCalculator({ sourceSection: 'cotizador' })}
-            guideFor={guideFor}
-            input={input}
-            textareaInput={textareaInput}
-            currentTypeOptions={currentTypeOptions}
-            update={update}
-            updateMeasureItem={updateMeasureItem}
-            numberValue={numberValue}
-            removeMeasureItem={removeMeasureItem}
-            addMeasureItem={addMeasureItem}
-            updateMaterialItem={updateMaterialItem}
-            removeMaterialItem={removeMaterialItem}
-            addMaterialItem={addMaterialItem}
-            updateAccessoryItem={updateAccessoryItem}
-            removeAccessoryItem={removeAccessoryItem}
-            addAccessoryItem={addAccessoryItem}
-            dataHealth={dataHealth}
-            floatingSummary={floatingSummary}
-            startSummaryDrag={startSummaryDrag}
-            setFloatingSummary={setFloatingSummary}
-            saveToHistory={saveToHistory}
-            openPrint={openPrint}
-            openWhatsApp={openWhatsApp}
-            chainInsights={chainInsights}
-            professionalAnalysis={professionalAnalysis}
-            collaborationStatus={quoteCollaborationStatus}
-            legacyHistoryStatus={legacyHistoryStatus}
-            quoteFieldConflicts={quoteFieldConflicts}
-            quoteCollaborators={quoteCollaborators}
-            quotePresenceStatus={quotePresenceStatus}
-            onQuoteFieldFocus={handleQuoteFieldFocus}
-            onQuoteFieldBlur={handleQuoteFieldBlur}
-            quoteDisplayStatus={quoteDisplayStatus}
-            quoteStatusLocked={quoteStatusLocked}
-            readOnly={projectReadOnly}
-            onOpenProduction={() => {
-              if (activeProductionOrder) setSelectedProductionOrderId(activeProductionOrder.id);
-              setActiveSection('produccion');
-            }}
-            onCancelProject={() => update('estadoCotizacion', 'Cancelada')}
-          />
-        )}
-        {pdfEditor && (
-          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Editar documento profesional">
-            <section className="panel pdf-editor-modal">
-              <div className="section-head">
-                <div>
-                  <h2>Editar documento profesional</h2>
-                  <p>Revisa el documento antes de generar PDF cliente o interno.</p>
-                </div>
-              </div>
-              <div className="actions compact">
-                <button type="button" className={pdfEditor.view === 'client' ? '' : 'ghost'} onClick={() => setPdfEditor((current) => ({ ...current, view: 'client' }))}>Vista cliente</button>
-                <button type="button" className={pdfEditor.view === 'business' ? '' : 'ghost'} onClick={() => setPdfEditor((current) => ({ ...current, view: 'business' }))}>Vista interna</button>
-              </div>
-              <div className="form-grid">
-                {[
-                  ['titulo', 'Título'],
-                  ['cliente', 'Cliente'],
-                  ['vigencia', 'Vigencia'],
-                  ['anticipo', 'Anticipo'],
-                  ['saldo', 'Saldo'],
-                  ['total', 'Total'],
-                ].map(([field, label]) => (
-                  <Field key={field} id={`pdf-${field}`} label={label}>
-                    <input
-                      id={`pdf-${field}`}
-                      value={pdfEditor.doc[field] || ''}
-                      readOnly={projectReadOnly}
-                      onChange={(event) => setPdfEditor((current) => ({ ...current, doc: { ...current.doc, [field]: event.target.value } }))}
-                    />
-                  </Field>
-                ))}
-                {[
-                  ['descripcion', 'Descripción'],
-                  ['partidas', 'Partidas'],
-                  ['condiciones', 'Condiciones'],
-                  ['notas', 'Notas'],
-                ].map(([field, label]) => (
-                  <Field key={field} id={`pdf-${field}`} label={label}>
-                    <textarea
-                      id={`pdf-${field}`}
-                      value={pdfEditor.doc[field] || ''}
-                      readOnly={projectReadOnly}
-                      onChange={(event) => setPdfEditor((current) => ({ ...current, doc: { ...current.doc, [field]: event.target.value } }))}
-                    />
-                  </Field>
-                ))}
-              </div>
-              <div className="pdf-preview">
-                <h3>{pdfEditor.view === 'business' ? 'Vista interna' : 'Vista cliente'}</h3>
-                <p><strong>Total:</strong> {pdfEditor.doc.total}</p>
-                <p><strong>Anticipo:</strong> {pdfEditor.doc.anticipo} · <strong>Saldo:</strong> {pdfEditor.doc.saldo}</p>
-                {pdfEditor.view === 'business' && (
-                  <p><strong>Interno:</strong> costo {money(quote.internalTotal)}, utilidad {money(quote.profit)}, margen {decimal(quote.profitPercent, 1)}%.</p>
-                )}
-              </div>
-              <div className="actions">
-                <button type="button" onClick={() => generateProfessionalPdf('client')}><FileText size={18} /> Generar PDF cliente</button>
-                <button type="button" className="ghost" onClick={() => generateProfessionalPdf('business')}><ClipboardList size={18} /> Generar PDF interno</button>
-                <button type="button" className="ghost" onClick={() => setPdfEditor(null)}>Cancelar</button>
-              </div>
-            </section>
-          </div>
-        )}
+        {renderQuoteTools()}
 
         {activeSection === 'catalogo' && (
           <CatalogSection

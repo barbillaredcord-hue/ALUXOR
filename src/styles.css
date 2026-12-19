@@ -9140,3 +9140,18 @@ body,
   font-weight: 600;
   cursor: pointer;
 }
+
+.offline-quotes {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: clamp(12px, 3vw, 28px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.offline-quotes summary {
+  padding: 12px 0;
+  cursor: pointer;
+  font-weight: 700;
+}
+.offline-quotes .actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -83,6 +83,7 @@ export function recoverLegacyHistoryFromLocalStorage(helpers = {}) {
   for (let i = 0; i < window.localStorage.length; i += 1) {
     const key = window.localStorage.key(i);
     if (!key || !legacyKeyPattern.test(key)) continue;
+    if (key === 'aluxor.quotes.offlineQueue' || key.startsWith('aluxor:quotes:v1:')) continue;
 
     try {
       const raw = window.localStorage.getItem(key);

@@ -57,6 +57,7 @@ export function isNetworkError(error) {
     || name === 'networkerror'
     || ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'NETWORK_ERROR', 'FETCH_ERROR']
       .includes(code)
+    || description.includes('load failed')
     || description.includes('failed to fetch')
     || description.includes('fetch failed')
     || description.includes('network request failed')
@@ -414,14 +415,6 @@ export const analysisHelpers = {
 };
 
 export function refreshInstalledApp() {
-  const clearCaches = 'caches' in window
-    ? caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
-    : Promise.resolve();
-  const clearWorkers = 'serviceWorker' in navigator
-    ? navigator.serviceWorker.getRegistrations().then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
-    : Promise.resolve();
-
-  Promise.all([clearCaches, clearWorkers]).finally(() => {
-    window.location.href = `${window.location.origin}${window.location.pathname}?v=${APP_VERSION_QUERY}`;
-  });
+  if (!navigator.onLine) return;
+  window.location.href = `${window.location.origin}${window.location.pathname}?v=${APP_VERSION_QUERY}`;
 }
