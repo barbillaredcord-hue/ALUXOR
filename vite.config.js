@@ -35,6 +35,8 @@ export default defineConfig({
   plugins: [react(), offlineShell()],
   server: {
     host: '0.0.0.0',
-    allowedHosts: true,
+    // Reject arbitrary Host headers; Vite still permits localhost and IPs.
+    // For a trusted named local host, configure __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS.
+    allowedHosts: [],
   },
 });

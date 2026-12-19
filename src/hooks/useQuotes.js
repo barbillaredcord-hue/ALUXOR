@@ -24,8 +24,6 @@ import {
 import {
   APP_VERSION,
   BRAND_NAME,
-  HISTORY_API,
-  LEGACY_HISTORY_COOLDOWN_MS,
 } from '../app/config/constants.js';
 import {
   defaults,
@@ -36,7 +34,6 @@ import {
   clean,
   countScore,
   formatDimensions,
-  historyHelpers,
   isNetworkError,
   isRemoteQuoteId,
   numberValue,
@@ -442,7 +439,6 @@ export default function useQuotes({
     pendingPreserveStatus: false,
     preserveCurrentStatus: false,
   });
-  const supabaseTransportActiveRef = useRef(false);
   const quoteSaveInFlightRef = useRef(false);
   const quoteSaveOperationRef = useRef(null);
   const quoteEditSessionRef = useRef(0);
@@ -462,11 +458,6 @@ export default function useQuotes({
   const quoteRealtimePendingRowRef = useRef(null);
   const quoteRealtimeNeedsReloadRef = useRef(false);
   const quoteRemoteApplyRef = useRef(false);
-  const legacyHistoryAvailabilityRef = useRef({
-    unavailableUntil: 0,
-    noticeShown: false,
-    inFlight: false,
-  });
   const offlineQueueProcessingRef = useRef(false);
   const [activeQuoteIdentity, setActiveQuoteIdentity] = useState(null);
   const activeQuoteIdentityRef = useRef(activeQuoteIdentity);
@@ -477,9 +468,7 @@ export default function useQuotes({
   const [quoteCollaborators, setQuoteCollaborators] = useState([]);
   const [quotePresenceStatus, setQuotePresenceStatus] = useState('CLOSED');
   const quotePresenceRef = useRef(null);
-  const [legacyHistoryStatus, setLegacyHistoryStatus] = useState('');
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
-  const [legacyRecoveredCount, setLegacyRecoveredCount] = useState(0);
   const [copied, setCopied] = useState('');
   const [syncStatus, setSyncStatus] = useState('Historial local');
   const [lastSyncAt, setLastSyncAt] = useState('');
@@ -561,10 +550,6 @@ export default function useQuotes({
   const visibleSyncStatus = pendingOfflineCount > 0
     ? `${syncStatus.includes('Sin conexión') ? 'Sin conexión' : syncStatus} · ${pendingOfflineCount} ${pendingOfflineCount === 1 ? 'operación pendiente' : 'operaciones pendientes'}`
     : syncStatus;
-
-  supabaseTransportActiveRef.current = Boolean(
-    authSession?.user?.id && activeWorkspace?.id
-  );
 
   useEffect(() => {
     activeQuoteIdentityRef.current = activeQuoteIdentity;
@@ -1379,172 +1364,16 @@ const merge = mergeRemoteQuoteForms({
     };
   }, [authSession?.user?.id, activeWorkspace?.id, localOnly, canSyncQuotes]);
 
-  function markLegacyHistoryUnavailable() {
-    legacyHistoryAvailabilityRef.current.unavailableUntil =
-      Date.now() + LEGACY_HISTORY_COOLDOWN_MS;
-    legacyHistoryAvailabilityRef.current.inFlight = false;
-
-    if (!legacyHistoryAvailabilityRef.current.noticeShown) {
-      legacyHistoryAvailabilityRef.current.noticeShown = true;
-      setLegacyHistoryStatus(
-        'Historial legacy no disponible · usando almacenamiento actual'
-      );
+  // All cloud history is scoped by the authenticated Supabase repository.
+  // No fallback to the former global history endpoint, including on logout.
+  async function syncHistory() {
+    if (authLoading || !authSession?.user?.id || !activeWorkspace?.id) return;
+    if (localOnly || !navigator.onLine) {
+      setSyncStatus('Sin conexión: historial guardado localmente');
+      return;
     }
+    return loadRemoteQuotes();
   }
-
-  function legacyHistoryIsAvailable() {
-    const isMissingViteRoute = import.meta.env.DEV
-      && historyHelpers.historyApi === HISTORY_API;
-
-    if (isMissingViteRoute) {
-      markLegacyHistoryUnavailable();
-      return false;
-    }
-
-    return !legacyHistoryAvailabilityRef.current.inFlight
-      && Date.now() >= legacyHistoryAvailabilityRef.current.unavailableUntil;
-  }
-
-  function markLegacyHistoryAvailable() {
-    legacyHistoryAvailabilityRef.current = {
-      unavailableUntil: 0,
-      noticeShown: false,
-      inFlight: false,
-    };
-    setLegacyHistoryStatus('');
-  }
-
-  async function syncHistory(uploadLocal = false) {
-    if (supabaseTransportActiveRef.current) return;
-    if (!legacyHistoryIsAvailable()) return;
-    legacyHistoryAvailabilityRef.current.inFlight = true;
-
-    try {
-      if (!navigator.onLine) {
-        setSyncStatus('Sin conexión: historial guardado localmente');
-        return;
-      }
-
-      setSyncStatus('Sincronizando historial...');
-
-      const recoveredLegacyHistory = HistoryEngine.recoverLegacyHistoryFromLocalStorage(historyHelpers);
-      if (recoveredLegacyHistory.length > 0) {
-        setLegacyRecoveredCount(recoveredLegacyHistory.length);
-      }
-      const local = StorageEngine.loadHistory(storageHelpers);
-      const remote = await HistoryEngine.requestHistory({}, historyHelpers);
-
-      if (supabaseTransportActiveRef.current) return;
-
-      const merged = HistoryEngine.mergeHistoryItems(recoveredLegacyHistory, local, history, remote);
-
-      if (uploadLocal || merged.length !== remote.length) {
-        const saved = await HistoryEngine.requestHistory({
-          method: 'PUT',
-          body: JSON.stringify({ history: merged }),
-        }, historyHelpers);
-
-        if (supabaseTransportActiveRef.current) return;
-
-        setHistory(saved);
-      } else {
-        setHistory(merged);
-      }
-
-      markLegacyHistoryAvailable();
-
-      setLastSyncAt(
-        new Date().toLocaleTimeString('es-MX', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      );
-
-      setSyncStatus('Historial sincronizado en la nube');
-    } catch (error) {
-      markLegacyHistoryUnavailable(error);
-      if (!supabaseTransportActiveRef.current) {
-        setSyncStatus('Historial local');
-      }
-    } finally {
-      legacyHistoryAvailabilityRef.current.inFlight = false;
-    }
-  }
-
-  function saveHistoryRemote(nextHistory) {
-    if (supabaseTransportActiveRef.current) {
-      return Promise.resolve(nextHistory);
-    }
-    const supabaseActive = supabaseTransportActiveRef.current;
-
-    if (!legacyHistoryIsAvailable()) {
-      return Promise.resolve(nextHistory);
-    }
-
-    if (!navigator.onLine) {
-      if (!supabaseActive) {
-        setSyncStatus('Guardado local; se sincroniza al volver internet');
-      }
-      return Promise.resolve(nextHistory);
-    }
-    legacyHistoryAvailabilityRef.current.inFlight = true;
-
-    return HistoryEngine.requestHistory({
-      method: 'PUT',
-      body: JSON.stringify({ history: nextHistory }),
-    }, historyHelpers)
-      .then((saved) => {
-        markLegacyHistoryAvailable();
-        if (!supabaseActive && !supabaseTransportActiveRef.current) {
-          historyRef.current = saved;
-          setHistory(saved);
-          setLastSyncAt(
-            new Date().toLocaleTimeString('es-MX', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })
-          );
-          setSyncStatus('Historial sincronizado en la nube');
-        }
-        return saved;
-      })
-      .catch(() => {
-        markLegacyHistoryUnavailable();
-        if (!supabaseActive && !supabaseTransportActiveRef.current) {
-          setSyncStatus('Guardado local; se sincroniza al volver internet');
-        }
-        return nextHistory;
-      });
-  }
-
-  useEffect(() => {
-    if (authSession?.user?.id || authLoading) return undefined;
-
-    syncHistory(true);
-
-    const interval = window.setInterval(() => {
-      syncHistory(false);
-    }, 15000);
-
-    const onFocus = () => syncHistory(false);
-    const onOnline = () => syncHistory(true);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        syncHistory(false);
-      }
-    };
-
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('online', onOnline);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('online', onOnline);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [authSession?.user?.id, authLoading]);
 
   function updateDirtyQuoteForm(updater) {
     if (isProjectReadOnly(getActiveProductionOrder?.())) return false;
@@ -1975,7 +1804,6 @@ const merge = mergeRemoteQuoteForms({
     }
 
     setSyncStatus(keepRemote ? 'Versión remota aplicada' : 'Cambios locales guardados');
-    void saveHistoryRemote(resolvedHistory);
     void loadRemoteQuotes({ preserveStatus: true });
     return true;
   }
@@ -2195,6 +2023,10 @@ const merge = mergeRemoteQuoteForms({
     const navigateToHistory = !silent && options.navigateToHistory !== false;
     const editSession = quoteEditSessionRef.current;
     const saveForm = options.formOverride || latestQuoteFormRef.current || form;
+    if (!activeWorkspace?.id || !authSession?.user?.id) {
+      if (!silent) setSyncStatus('No se pudo guardar: inicia sesión y selecciona un taller activo.');
+      return false;
+    }
     if (silent && !activeQuoteIdentityRef.current
         && !hasRealQuoteFormChanges(defaults, saveForm)) return;
     if (silent && activeQuoteIdentityRef.current &&
@@ -2284,11 +2116,6 @@ const merge = mergeRemoteQuoteForms({
     );
     historyRef.current = nextHistory;
     setHistory(nextHistory);
-    const shouldUseLegacyBackup = !supabaseTransportActiveRef.current;
-
-    const legacySave = shouldUseLegacyBackup
-      ? saveHistoryRemote(nextHistory)
-      : Promise.resolve(nextHistory);
     if (!silent) {
       setSyncStatus('Guardando cotización…');
     }
@@ -2320,17 +2147,6 @@ const merge = mergeRemoteQuoteForms({
 
     const workspaceId = activeWorkspace?.id;
     const userId = authSession?.user?.id;
-
-    if (!workspaceId) {
-      quoteSaveInFlightRef.current = false;
-      quoteSaveOperationRef.current = null;
-    void Promise.resolve(legacySave).finally(() => {
-        if (isCurrentQuoteEditSession(quoteEditSessionRef, editSession)) {
-          setSyncStatus('Guardada localmente · esperando conexión al workspace');
-        }
-      });
-      return;
-    }
 
     const {
       payload,
@@ -2626,10 +2442,6 @@ const merge = mergeRemoteQuoteForms({
         );
         void loadRemoteQuotes({ preserveStatus: true });
 
-        if (shouldUseLegacyBackup) {          void Promise.resolve(legacySave).finally(() => {
-            void saveHistoryRemote(remoteHistory);
-          });
-        }
       })
       .catch((error) => {
         if (!isCurrentQuoteEditSession(quoteEditSessionRef, editSession)) {
@@ -2959,7 +2771,6 @@ const merge = mergeRemoteQuoteForms({
     setActiveQuoteIdentity((current) => (
       current?.id === id ? null : current
     ));
-    void saveHistoryRemote(nextHistory);
     if (isRemoteQuoteId(id)) {
       if (workspaceId && (!authSession?.user?.id || !navigator.onLine)) {
         enqueueOfflineQuoteOperation({
@@ -2992,7 +2803,6 @@ const merge = mergeRemoteQuoteForms({
               historyRef.current = restoredHistory;
               setHistory(restoredHistory);
               StorageEngine.saveHistory(restoredHistory);
-              void saveHistoryRemote(restoredHistory);
             }
             setSyncStatus('No se pudo eliminar en nube');
             return;
@@ -3028,7 +2838,6 @@ const merge = mergeRemoteQuoteForms({
             historyRef.current = restoredHistory;
             setHistory(restoredHistory);
             StorageEngine.saveHistory(restoredHistory);
-            void saveHistoryRemote(restoredHistory);
           }
           setSyncStatus('No se pudo eliminar en nube');
         });
@@ -3075,7 +2884,6 @@ const merge = mergeRemoteQuoteForms({
         if (!Array.isArray(importedHistory)) throw new Error('Formato de respaldo inválido');
         const nextHistory = HistoryEngine.mergeHistoryItems(importedHistory, history);
         setHistory(nextHistory);
-        saveHistoryRemote(nextHistory);
         setSyncStatus('Respaldo de historial importado');
       } catch (error) {
         setSyncStatus(`No se pudo importar respaldo: ${error.message}`);
@@ -3439,8 +3247,8 @@ const merge = mergeRemoteQuoteForms({
     setSyncStatus,
     lastSyncAt,
     pendingOfflineCount,
-    legacyHistoryStatus,
-    legacyRecoveredCount,
+    legacyHistoryStatus: '',
+    legacyRecoveredCount: 0,
     copied,
     pdfEditor,
     setPdfEditor,

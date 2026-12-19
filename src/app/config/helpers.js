@@ -1,5 +1,5 @@
 import { Quote, Report, HistoryEngine } from '../../lib/br-engine/index.js';
-import { APP_VERSION_QUERY, BRAND_NAME, HISTORY_API } from './constants.js';
+import { APP_VERSION_QUERY, BRAND_NAME } from './constants.js';
 import {
   catalogDefaults,
   defaultTypeDetails,
@@ -242,13 +242,6 @@ export const quoteHelpers = {
   percentValue,
   money,
   decimal,
-};
-
-export const historyHelpers = {
-  clean,
-  numberValue,
-  defaults,
-  historyApi: import.meta.env.VITE_HISTORY_API_URL || HISTORY_API,
 };
 
 export function formatDimensions(data) {
