@@ -24,6 +24,8 @@ export default function useNavigation({
   setActiveSection,
   currentWorkspaceRole,
   canManageWorkspaceAccess,
+  canUseBravoCompanies=false,
+  quoteOnly=false,
 }) {
   // Aquí moveremos menuItems
 const menuItems = useMemo(() => {
@@ -44,7 +46,8 @@ const menuItems = useMemo(() => {
     { id: 'ajustes', label: 'Ajustes', icon: Accessibility },
   ].filter((item) => canAccessSection(currentWorkspaceRole, item.id));
 
-  if (canManageWorkspaceAccess) {
+  if (canUseBravoCompanies) items.push({id:'empresas-bravo',label:'Empresas BRavo',icon:Store});
+  if (canManageWorkspaceAccess && !quoteOnly) {
     items.push({
       id: 'solicitudes-acceso',
       label: 'Solicitudes',
@@ -52,22 +55,23 @@ const menuItems = useMemo(() => {
     });
   }
 
-  return items;
-}, [currentWorkspaceRole, canManageWorkspaceAccess]);
+  return quoteOnly?items.filter(item=>['empresas-bravo','cotizador','cotizador-aluxor','historial'].includes(item.id)):items;
+}, [currentWorkspaceRole, canManageWorkspaceAccess,canUseBravoCompanies,quoteOnly]);
 
   // Aquí moveremos el useEffect que valida la sección activa
   useEffect(() => {
-  const allowed =
+  const allowed = quoteOnly ? ['cotizador','cotizador-aluxor','historial','empresas-bravo'].includes(activeSection) && (activeSection!=='empresas-bravo'||canUseBravoCompanies) : activeSection==='empresas-bravo'?canUseBravoCompanies:
     activeSection === 'solicitudes-acceso'
       ? canManageWorkspaceAccess
       : canAccessSection(currentWorkspaceRole, activeSection);
 
   if (currentWorkspaceRole && !allowed) {
-    setActiveSection('inicio');
+    setActiveSection(quoteOnly?'cotizador':'inicio');
   }
 }, [
   activeSection,
   canManageWorkspaceAccess,
+  canUseBravoCompanies,quoteOnly,
   currentWorkspaceRole,
   setActiveSection,
 ]);

@@ -22,6 +22,9 @@ import MaterialCalculator from '../components/material-calculator/MaterialCalcul
 import PlanCanvas3D from '../components/PlanCanvas3D.jsx';
 import ProjectFlow from '../components/ProjectFlow.jsx';
 import SummaryPanel from '../components/SummaryPanel.jsx';
+import IntegrationsSettings from '../components/settings/IntegrationsSettings.jsx';
+import { requestBridge } from '../lib/bravo-bridge/client.mjs';
+import { supabase } from '../lib/supabase/client.js';
 import WorkspaceLayout from '../layouts/WorkspaceLayout.jsx';
 import AnnouncementSection from '../sections/AnnouncementSection.jsx';
 import AluxorQuoteAppSection from '../sections/AluxorQuoteAppSection.jsx';
@@ -281,7 +284,19 @@ function App() {
     getActiveProductionOrder: () => projectProductionRef.current.active,
   });
   authWorkspaceRefreshRef.current = refreshWorkspace;
-  const activeSection = offlineWorkspace && section !== 'cotizador-aluxor' ? 'cotizador' : section;
+  const privateBravoWorkspace=activeWorkspace?.id==='0fa9e274-4612-41e8-b751-63a2c21fb84b';
+  const canUseBravoCompanies=Boolean(activeMembership?.membership_status==='active'&&(['owner','admin'].includes(currentWorkspaceRole)||(!privateBravoWorkspace&&currentWorkspaceRole==='sales')));
+  const [bravoMode,setBravoMode]=useState(null);
+  useEffect(()=>{
+    let current=true;const workspaceId=activeWorkspace?.id;
+    if(workspaceId&&!privateBravoWorkspace&&canUseBravoCompanies&&!offlineWorkspace){
+      requestBridge({supabase,workspaceId,action:'bridge-connections'}).then(r=>{if(current)setBravoMode({workspaceId,mode:r.workspaceMode})}).catch(()=>{if(current)setBravoMode({workspaceId,mode:'quote-only'})});
+    }
+    return()=>{current=false};
+  },[activeWorkspace?.id,privateBravoWorkspace,canUseBravoCompanies,offlineWorkspace?.id]);
+  const quoteOnly=Boolean(activeWorkspace&&!privateBravoWorkspace&&canUseBravoCompanies&&(bravoMode?.workspaceId!==activeWorkspace.id||bravoMode.mode==='quote-only'));
+  const quoteSections=['empresas-bravo','cotizador','cotizador-aluxor','historial'];
+  const activeSection = offlineWorkspace && section !== 'cotizador-aluxor' ? 'cotizador' : quoteOnly&&!quoteSections.includes(section)?'empresas-bravo':section;
   useEffect(() => {
     if (!offlineWorkspace) return;
     if (section !== 'cotizador-aluxor') setActiveSection('cotizador');
@@ -844,6 +859,7 @@ function App() {
     setActiveSection,
     currentWorkspaceRole,
     canManageWorkspaceAccess,
+    canUseBravoCompanies,quoteOnly,
   });
   const legacyOptimizationInput = resolveLegacyOptimizationInput({
     openedSessionInput: optimizationSessions.openedSessionInput,
@@ -1171,7 +1187,7 @@ function App() {
               {label}
             </button>
           ))}
-          {canAccessSection(currentWorkspaceRole, 'plano') && (
+          {!quoteOnly && canAccessSection(currentWorkspaceRole, 'plano') && (
             <button type="button" className={activeSection === 'plano' ? 'active' : ''} onClick={() => setActiveSection('plano')}>
               <Box size={18} />
               Plano 3D
@@ -1615,6 +1631,18 @@ function App() {
               ...payload,
             })}
           />
+        )}
+
+        {activeSection === 'empresas-bravo' && canUseBravoCompanies && (
+          <section className="panel">
+            <h2>Empresas BRavo</h2>
+            <label>Espacio de trabajo <select value={activeWorkspace.id} onChange={e=>selectWorkspace(e.target.value)}>
+              {(availableWorkspaces||[]).filter(x=>x.membership?.membership_status==='active'&&['owner','admin','sales'].includes(x.membership?.role)).map(x=><option key={x.workspace.id} value={x.workspace.id}>{x.workspace.name||x.workspace.id}{x.workspace.id==='0fa9e274-4612-41e8-b751-63a2c21fb84b'?' · Privado':''}</option>)}
+            </select></label>
+            <IntegrationsSettings key={activeWorkspace.id} activeWorkspaceId={activeWorkspace.id} canManage={canEditWorkspaceSettings} canUse={canUseBravoCompanies}
+              onWorkspaceMode={mode=>setBravoMode({workspaceId:activeWorkspace.id,mode})}
+              onOpenQuote={company=>setActiveSection(company.partner_id==='4d5f8b63-d49f-4a41-9e10-5a66ba211001'?'cotizador-aluxor':'cotizador')} />
+          </section>
         )}
 
         {activeSection === 'ajustes' && (

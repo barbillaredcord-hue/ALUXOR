@@ -34,49 +34,77 @@ function SharedRequest({request,quotes,pending,onImport}){
   <button type="button" disabled={pending||!available.some(q=>q.id===selected)} onClick={()=>onImport(request,selected)}>{request.external_quote_id?'Actualizar borrador en BRavo':'Relacionar y preparar presupuesto'}</button>
  </article>
 }
-export default function IntegrationsSettings({activeWorkspaceId,canManage}){
- const [code,setCode]=useState(''),[data,setData]=useState(null),[quoteData,setQuoteData]=useState(null),[pending,setPending]=useState(false),[message,setMessage]=useState('');
+export default function IntegrationsSettings({activeWorkspaceId,canManage,canUse=canManage,onOpenQuote,onWorkspaceMode}){
+ const [code,setCode]=useState(''),[connections,setConnections]=useState([]),[selected,setSelected]=useState(''),[data,setData]=useState(null),[quoteData,setQuoteData]=useState(null),[pending,setPending]=useState(false),[message,setMessage]=useState('');
  const alive=useRef(true),generation=useRef(0),active=useRef(activeWorkspaceId);
- useEffect(()=>{alive.current=true;active.current=activeWorkspaceId;generation.current++;setCode('');setData(null);setQuoteData(null);setPending(false);setMessage('');return()=>{alive.current=false;generation.current++}},[activeWorkspaceId]);
+ const privateWorkspace=activeWorkspaceId==='0fa9e274-4612-41e8-b751-63a2c21fb84b';
+ useEffect(()=>{
+  alive.current=true;active.current=activeWorkspaceId;const id=++generation.current;
+  setCode('');setConnections([]);setSelected('');setData(null);setQuoteData(null);setPending(false);setMessage('');
+  if(canUse&&activeWorkspaceId){
+   setPending(true);
+   requestBridge({supabase,workspaceId:activeWorkspaceId,action:'bridge-connections'}).then(r=>{
+    if(alive.current&&generation.current===id){setConnections(r.connections);onWorkspaceMode?.(r.workspaceMode);setSelected(r.connections[0]?.partner_id||'');setMessage('Conexiones actualizadas')}
+   }).catch(err=>{if(alive.current&&generation.current===id)setMessage(err.message)}).finally(()=>{if(alive.current&&generation.current===id)setPending(false)});
+  }
+  return()=>{alive.current=false;generation.current++};
+ },[activeWorkspaceId,canUse]);
  async function call(action,extras={},reload=false){
-  if(pending||!canManage||!activeWorkspaceId)return;const id=++generation.current,workspace=activeWorkspaceId,token=code.trim();setPending(true);setMessage('Consultando…');
+  if(pending||!canUse||!activeWorkspaceId)return;
+  const id=++generation.current,workspace=activeWorkspaceId,partnerId=selected;setPending(true);setMessage('Consultando…');
   const guarded=()=>alive.current&&generation.current===id&&active.current===workspace;
   try{
-   const result=await requestBridge({supabase,workspaceId:workspace,bridgeToken:token,action,...extras});
+   const result=await requestBridge({supabase,workspaceId:workspace,action,partnerId,...extras});
    if(!guarded())return;
+   if(['bridge-connections','bridge-pair','bridge-disconnect'].includes(action)){
+    setConnections(result.connections);onWorkspaceMode?.(result.workspaceMode);setSelected(result.partnerId||result.connections.find(c=>c.partner_id===partnerId)?.partner_id||result.connections[0]?.partner_id||'');
+    setData(null);setQuoteData(null);setCode('');
+   }
    if(action==='bridge-list')setData(result);
    if(action==='bridge-quote-list')setQuoteData(result);
-   if(reload){const refreshAction=action==='bridge-quote-import'?'bridge-quote-list':'bridge-list';const fresh=await requestBridge({supabase,workspaceId:workspace,bridgeToken:token,action:refreshAction});if(!guarded())return;if(refreshAction==='bridge-list')setData(fresh);else setQuoteData(fresh)}
+   if(reload){const refreshAction=action==='bridge-quote-import'?'bridge-quote-list':'bridge-list';const fresh=await requestBridge({supabase,workspaceId:workspace,action:refreshAction,partnerId});if(!guarded())return;if(refreshAction==='bridge-list')setData(fresh);else setQuoteData(fresh)}
    setMessage(result.notice||'Conexión verificada');
   }catch(err){if(guarded()){setData(null);setQuoteData(null);setMessage(err.message||'No se pudo conectar')}}
   finally{if(guarded())setPending(false)}
  }
- function disconnect(){generation.current++;setCode('');setData(null);setQuoteData(null);setPending(false);setMessage('Código retirado de esta sesión; puedes revocarlo en BRavo.')}
- if(!canManage||!activeWorkspaceId)return <div className="settings-placeholder"><h3>Integraciones</h3><p>El puente requiere un propietario o administrador activo del workspace.</p></div>;
+ function choose(partnerId){setSelected(partnerId);setData(null);setQuoteData(null);setMessage('');}
+ if(!canUse||!activeWorkspaceId)return <div className="settings-placeholder"><h3>Empresas BRavo</h3><p>El puente requiere un propietario o administrador activo del workspace.</p></div>;
+ const company=connections.find(c=>c.partner_id===selected);
  return <div className="settings-placeholder">
-  <h3>BRavo ERP Bridge</h3>
-  <p>Vincula el proveedor de BRavo a este workspace. El código temporal no se almacena ni se comparte con otros usuarios.</p>
+  <h3>Empresas BRavo</h3>
+  <p>{privateWorkspace?'ERP privado · conexiones independientes para ALUXOR y BosqueReal.':'Workspace independiente · una empresa BRavo por espacio. No tiene acceso al ERP privado.'}</p>
   <label>Identificador del workspace <input value={activeWorkspaceId} readOnly aria-label="Identificador del workspace" /></label>
   <button type="button" onClick={async()=>{try{await navigator.clipboard.writeText(activeWorkspaceId);setMessage('Identificador copiado')}catch{setMessage('Selecciona y copia el identificador manualmente')}}}>Copiar identificador</button>
-  <p>En BRavo Business Center, genera un código para este identificador y comparte expresamente los proyectos.</p>
-  <form onSubmit={e=>{e.preventDefault();call('bridge-list')}}>
-   <label>Código temporal de BRavo <input type="password" autoComplete="off" minLength={43} maxLength={43} value={code} onChange={e=>{setCode(e.target.value);setData(null);setQuoteData(null)}} disabled={pending} required /></label>
-   <button type="submit" disabled={pending||code.trim().length!==43}>Consultar proyectos</button>
-   <button type="button" disabled={pending||code.trim().length!==43} onClick={()=>call('bridge-quote-list')}>Consultar solicitudes para cotizar</button>
-   <button type="button" onClick={disconnect}>Desconectar</button>
-  </form>
+  <h4>Empresas vinculadas ({connections.length})</h4>
+  {connections.map(c=><button key={c.partner_id} type="button" disabled={pending} aria-pressed={c.partner_id===selected} onClick={()=>choose(c.partner_id)} style={{margin:'4px',fontWeight:c.partner_id===selected?'bold':'normal'}}>{c.name} · Conectada</button>)}
+  <button type="button" disabled={pending} onClick={()=>call('bridge-connections')}>Actualizar conexiones</button>
+  {canManage&&<details open={!connections.length}>
+   <summary>Vincular empresa</summary>
+   <p>Genera un código en BRavo Business Center para este identificador. Solo se utiliza una vez; las sesiones posteriores recuperan la conexión automáticamente.</p>
+   <form onSubmit={e=>{e.preventDefault();if(window.confirm('¿Vincular permanentemente esta empresa al workspace indicado?'))call('bridge-pair',{pairingCode:code.trim(),confirm:true})}}>
+    <label>Código de vinculación <input type="password" autoComplete="off" minLength={43} maxLength={43} value={code} onChange={e=>setCode(e.target.value)} disabled={pending} required /></label>
+    <button type="submit" disabled={pending||code.trim().length!==43}>Activar conexión permanente</button>
+   </form>
+  </details>}
   <p role="status">{message}</p>
-  {quoteData&&<><h4>Solicitudes de {quoteData.connection.name}</h4><p>Relaciona la cotización existente y prepara un borrador con su concepto, importe guardado y condiciones. Revísalo y envíalo desde BRavo. No modifica el ERP.</p>
-   {quoteData.requests.map(request=><SharedRequest key={request.request_id} request={request} quotes={quoteData.erpQuotes} pending={pending} onImport={(r,externalQuoteId)=>{if(window.confirm('¿Relacionar esta cotización con la solicitud de '+quoteData.connection.name+' y preparar un borrador privado en BRavo?'))call('bridge-quote-import',{requestId:r.request_id,externalQuoteId,partnerId:quoteData.connection.partner_id,confirm:true},true)}}/>)}
+  {company&&<article className="settings-placeholder" style={{margin:'12px 0',padding:'14px',border:'1px solid currentColor',borderRadius:'12px'}}>
+   <h4>{company.name}</h4><p>Conexión permanente activa · disponible al volver a iniciar sesión.</p>
+   {onOpenQuote&&<button type="button" disabled={pending} onClick={()=>onOpenQuote(company)}>Abrir cotizador de esta empresa</button>}
+   <button type="button" disabled={pending} onClick={()=>call('bridge-quote-list')}>Consultar solicitudes para cotizar</button>
+   {privateWorkspace&&<button type="button" disabled={pending} onClick={()=>call('bridge-list')}>Consultar proyectos</button>}
+   {canManage&&<button type="button" disabled={pending} onClick={()=>{if(window.confirm('¿Desvincular '+company.name+'? Se conserva el historial, pero deberá activarse con un código nuevo.'))call('bridge-disconnect',{confirm:true})}}>Desvincular empresa</button>}
+  </article>}
+  {quoteData&&<><h4>Solicitudes de {quoteData.connection.name}</h4><p>Relaciona una cotización guardada de esta empresa y prepara el borrador privado en BRavo.</p>
+   {quoteData.requests.map(request=><SharedRequest key={request.request_id} request={request} quotes={quoteData.erpQuotes} pending={pending} onImport={(r,externalQuoteId)=>{if(window.confirm('¿Relacionar esta cotización y preparar un borrador privado en BRavo?'))call('bridge-quote-import',{requestId:r.request_id,externalQuoteId,confirm:true},true)}}/>)}
    {!quoteData.requests.length&&<p>No hay solicitudes compartidas para cotizar. Compártelas desde BRavo Business Center.</p>}
   </>}
-  {data&&<><h4>Proveedor conectado: {data.connection.name}</h4><p>Solo expedientes compartidos expresamente. La asociación no crea cotizaciones ni órdenes, ni modifica importes del ERP.</p>
+  {data&&<><h4>Proyectos de {data.connection.name}</h4><p>Solo expedientes compartidos expresamente. No modifica importes del ERP.</p>
     {data.projects.map(project=><SharedProject key={project.project_id} project={project} quotes={data.erpQuotes} pending={pending}
-      onAssociate={(p,externalQuoteId)=>{if(window.confirm('¿Asociar esta cotización aceptada al expediente BRavo? El importe debe coincidir y el vínculo no se sustituye desde esta interfaz.'))call('bridge-associate',{projectId:p.project_id,externalQuoteId},true)}}
-      onPublish={p=>{if(window.confirm('¿Publicar el estado actual de la orden de producción en el expediente BRavo? No confirma entrega ni cambia la etapa comercial.'))call('bridge-publish',{projectId:p.project_id,externalQuoteId:p.external_quote_id},true)}} />)}
-    {!data.projects.length&&<p>No hay proyectos compartidos por este proveedor.</p>}
+      onAssociate={(p,externalQuoteId)=>{if(window.confirm('¿Asociar esta cotización aceptada al expediente BRavo?'))call('bridge-associate',{projectId:p.project_id,externalQuoteId},true)}}
+      onPublish={p=>{if(window.confirm('¿Publicar el avance real de producción en BRavo?'))call('bridge-publish',{projectId:p.project_id,externalQuoteId:p.external_quote_id},true)}} />)}
+    {!data.projects.length&&<p>No hay proyectos compartidos por esta empresa.</p>}
     {data.nextCursor&&<button type="button" disabled={pending} onClick={()=>call('bridge-list',{cursor:data.nextCursor})}>Siguiente página</button>}
-    <button type="button" disabled={pending} onClick={()=>call('bridge-list')}>Volver al inicio / actualizar</button>
+    <button type="button" disabled={pending} onClick={()=>call('bridge-list')}>Actualizar proyectos</button>
   </>}
  </div>
 }
