@@ -28,7 +28,7 @@ function fixture(over={}){
  const fetchImpl=async(url,opts)=>{
   assert.equal(url,'https://bravo-tan.vercel.app/api/business?bridge=1');assert.equal(opts.redirect,'error');assert.equal(opts.headers.Authorization,'Bearer '+bridgeToken);assert.equal(Object.hasOwn(opts.headers,'Origin'),false);
   const body=JSON.parse(opts.body);forward.push(body);
-  return {ok:!over.upstreamStatus,status:over.upstreamStatus||200,json:async()=>({ok:true,version:1,connection:{workspace_id:workspace,partner_id:provider,name:'Prueba'},projects:[],nextCursor:null})};
+  return {ok:!over.upstreamStatus,status:over.upstreamStatus||200,json:async()=>({ok:true,version:1,connection:{workspace_id:workspace,partner_id:over.partnerId||provider,name:'Prueba'},projects:[],requests:over.requests||[],nextCursor:null})};
  };
  const handler=createBridgeHandler({createClient,fetchImpl,env});
  const call=async(body,extra={})=>{const r=response();await handler({method:'POST',headers:{...header,...extra},body:{workspaceId:workspace,bridgeToken,...body}},r);return r};
@@ -70,4 +70,24 @@ test('upstream auth/conflict failure reported without secrets; request client ho
  const {requestBridge,matchingQuotes}=await import('../src/lib/bravo-bridge/client.mjs');
  const data=await requestBridge({supabase:{auth:{getSession:async()=>({data:{session:{access_token:jwt}}})}},workspaceId:workspace,bridgeToken,action:'bridge-list',fetchImpl:async(url,opts)=>{assert.equal(url,'/api/bravo-bridge');assert.equal(opts.headers.Authorization,'Bearer '+jwt);assert.equal(JSON.parse(opts.body).bridgeToken,bridgeToken);assert.equal(opts.cache,'no-store');return {ok:true,json:async()=>({ok:true})}}});assert.equal(data.ok,true);
  assert.deepEqual(matchingQuotes({total_cents:'199999'},[{id:quote,total_cents:199999},{id:other,total_cents:1}]).map(q=>q.id),[quote]);
+});
+test('quote import maps the confirmed pilot to the ERP giro; exports only customer-facing consolidated price',async()=>{
+ const {quoteSnapshot}=require('../api/bravo-bridge.js');
+ const bosque='4d5f8b63-d49f-4a41-9e10-5a66ba211002',aluxor='4d5f8b63-d49f-4a41-9e10-5a66ba211001';
+ const q={id:quote,folio:'ERP-12',product_name:'Mueble',status:'Pendiente',total:3500,version:2,form_data:{giro:'Carpintería',vigencia:15,condiciones:'Instalación incluida',notasInternas:'PRIVATE',costoMaterialM2:10},client_phone:'PRIVATE'};
+ assert.throws(()=>quoteSnapshot(q,aluxor));assert.throws(()=>quoteSnapshot({...q,status:'Cancelada'},bosque));
+ const item=quoteSnapshot(q,bosque);assert.equal(item.totalCents,350000);assert.equal(item.items[0].unitPrice,'3500.00');assert.equal(item.sourceVersion,2);assert.ok(!JSON.stringify(item).includes('PRIVATE'));assert.equal(item.terms,'Instalación incluida');
+ const f=fixture({rows:{quotes:[{...q,workspace_id:workspace,deleted_at:null}]}});
+ const r=await f.call({action:'bridge-quote-import',requestId:'BR-test',partnerId:bosque,externalQuoteId:quote,confirm:true,totalCents:1,items:[{unitPrice:'1'}]});
+ assert.equal(r.code,200);assert.equal(f.forward[0].totalCents,350000);assert.equal(f.forward[0].items[0].unitPrice,'3500.00');assert.equal((await f.call({action:'bridge-quote-import',requestId:'BR-test',partnerId:aluxor,externalQuoteId:quote,confirm:true})).code,404);
+ assert.equal((await f.call({action:'bridge-quote-import',requestId:'BR-test',partnerId:bosque,externalQuoteId:provider,confirm:true})).code,404);
+ const {matchingQuotes}=await import('../src/lib/bravo-bridge/client.mjs');
+ assert.deepEqual(matchingQuotes({total_cents:350000,imported_quote_id:quote},[{id:other,total_cents:350000},{id:quote,total_cents:350000}]).map(x=>x.id),[quote]);
+});
+
+test('quote list follows upstream provider, excludes other giro, workspace and private data',async()=>{
+ const partnerId='4d5f8b63-d49f-4a41-9e10-5a66ba211002';
+ const q={id:quote,workspace_id:workspace,folio:'ERP-12',product_name:'Mueble',status:'Pendiente',total:3500,version:2,deleted_at:null,form_data:{giro:'Carpintería',notasInternas:'PRIVATE'}};
+ const f=fixture({partnerId,requests:[{request_id:'BR-test',need:'Mueble'}],rows:{quotes:[q,{...q,id:other,form_data:{giro:'Vidriería'}},{...q,id:provider,workspace_id:other},{...q,id:project,deleted_at:'2026-12-21'}]}});
+ const r=await f.call({action:'bridge-quote-list'});assert.equal(r.code,200);assert.equal(r.body.requests.length,1);assert.deepEqual(r.body.erpQuotes.map(x=>x.id),[quote]);assert.equal(JSON.stringify(r.body).includes('PRIVATE'),false);
 });
