@@ -165,7 +165,7 @@ export default function SettingsSection({
           {activeTab === 'quotes' && <QuoteSettings />}
           {activeTab === 'production' && <ProductionSettings />}
           {activeTab === 'notifications' && <NotificationsSettings />}
-          {activeTab === 'integrations' && <IntegrationsSettings />}
+          {activeTab === 'integrations' && <IntegrationsSettings key={activeWorkspaceId} activeWorkspaceId={activeWorkspaceId} canManage={canManage} />}
           {activeTab === 'backups' && <BackupsSettings />}
           {activeTab === 'about' && <AboutSettings />}
           {isOwner && activeTab === 'project-center' && (
